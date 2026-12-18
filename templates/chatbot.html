@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+
+{% block title %}Recruiter AI Chatbot | TalentPulse AI{% endblock %}
+
+{% block extra_css %}
+<style>
+  .chat-container {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 180px);
+    min-height: 480px;
+  }
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    background: rgba(10, 16, 32, 0.55);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 14px;
+  }
+  .msg {
+    max-width: 82%;
+    padding: 12px 16px;
+    border-radius: 14px;
+    font-size: 14px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+  }
+  .msg.user {
+    align-self: flex-end;
+    background: var(--primary);
+    color: #fff;
+    border-bottom-right-radius: 4px;
+  }
+  .msg.bot {
+    align-self: flex-start;
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    color: var(--text-main);
+    border-bottom-left-radius: 4px;
+  }
+  .matched-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .mini-cand-card {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-light);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+  }
+  .prompt-chips {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .prompt-chip {
+    background: rgba(99, 102, 241, 0.14);
+    border: 1px solid rgba(99, 102, 241, 0.35);
+    color: #c7d2fe;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .prompt-chip:hover {
+    background: var(--primary);
+    color: #fff;
+  }
+  .chat-input-row {
+    display: flex;
+    gap: 10px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Intelligent Recruiter Chatbot</h2>
+    <p>Ask natural-language questions about candidates, skills, pipeline counts, and top matches (logged to <code>ResumeIQ_ChatLogs</code>).</p>
+  </div>
+  <a href="/candidates" class="btn btn-secondary">Browse All Candidates</a>
+</div>
+
+<div class="prompt-chips">
+  <button class="prompt-chip" onclick="sendPrompt('Pipeline summary')">📊 Pipeline summary</button>
+  <button class="prompt-chip" onclick="sendPrompt('Who are the top 3 candidates?')">🏆 Top 3 candidates</button>
+  <button class="prompt-chip" onclick="sendPrompt('Who knows Python and AWS?')">🐍 Who knows Python &amp; AWS?</button>
+  <button class="prompt-chip" onclick="sendPrompt('Show shortlisted candidates')">⭐ Shortlisted candidates</button>
+  <button class="prompt-chip" onclick="sendPrompt('What job roles are active?')">💼 Active job roles</button>
+</div>
+
+<div class="card chat-container">
+  <div class="chat-messages" id="chatMessages">
+    <div class="msg bot">
+      Hello! I am your TalentPulse AI Recruiter Assistant. Ask me to find candidates by skill (e.g., "Who knows Docker and Kubernetes?"), check pipeline stats, or summarize any candidate's history.
+    </div>
+  </div>
+
+  <form class="chat-input-row" onsubmit="handleChatSubmit(event)">
+    <input type="text" id="chatInput" placeholder="Ask about candidate skills, top matches, interview status..." autocomplete="off" />
+    <button type="submit" class="btn btn-primary" id="sendBtn">Send ↵</button>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const SESSION_ID = "sess_recruiter_web";
+
+  function appendUserMessage(text) {
+    const box = document.getElementById("chatMessages");
+    const div = document.createElement("div");
+    div.className = "msg user";
+    div.textContent = text;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function appendBotMessage(replyText, matchedCandidates = []) {
+    const box = document.getElementById("chatMessages");
+    const div = document.createElement("div");
+    div.className = "msg bot";
+
+    const textEl = document.createElement("div");
+    textEl.textContent = replyText;
+    div.appendChild(textEl);
+
+    if (matchedCandidates && matchedCandidates.length) {
+      const grid = document.createElement("div");
+      grid.className = "matched-cards";
+      grid.innerHTML = matchedCandidates
+        .map((c) => {
+          const skills = (c.skills || []).slice(0, 4).map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join("");
+          return `
+            <div class="mini-cand-card">
+              <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                <strong>${escapeHtml(c.full_name)}</strong>
+                <span style="color: #34d399; font-weight: 700;">${escapeHtml(c.match_score)}%</span>
+              </div>
+              <div style="color: var(--text-muted); margin-bottom: 6px;">${escapeHtml(c.target_role)} • <span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></div>
+              <div>${skills}</div>
+            </div>`;
+        })
+        .join("");
+      div.appendChild(grid);
+    }
+
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function sendPrompt(text) {
+    document.getElementById("chatInput").value = text;
+    await submitQuery(text);
+  }
+
+  async function handleChatSubmit(e) {
+    e.preventDefault();
+    const input = document.getElementById("chatInput");
+    const query = input.value.trim();
+    if (!query) return;
+    await submitQuery(query);
+  }
+
+  async function submitQuery(query) {
+    const input = document.getElementById("chatInput");
+    const btn = document.getElementById("sendBtn");
+    input.value = "";
+    appendUserMessage(query);
+    btn.disabled = true;
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, session_id: SESSION_ID }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        appendBotMessage(data.error || "Sorry, something went wrong.");
+        return;
+      }
+      appendBotMessage(data.reply, data.matched_candidates || []);
+    } catch (err) {
+      appendBotMessage("Network error reaching the recruiter assistant.");
+    } finally {
+      btn.disabled = false;
+      input.focus();
+    }
+  }
+
+  // Restore previous chat history for this session
+  fetch(`/api/chat/history?session_id=${SESSION_ID}`)
+    .then((r) => r.json())
+    .then((data) => {
+      (data.messages || []).forEach((m) => {
+        appendUserMessage(m.query_text);
+        appendBotMessage(m.response_text, []);
+      });
+    })
+    .catch(() => {});
+</script>
+{% endblock %}

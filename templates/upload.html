@@ -1,0 +1,424 @@
+{% extends "base.html" %}
+
+{% block title %}Upload &amp; Parse Resume | TalentPulse AI{% endblock %}
+
+{% block extra_css %}
+<style>
+  .drop-zone {
+    border: 2px dashed var(--border-light);
+    border-radius: var(--radius);
+    padding: 34px 20px;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.02);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    margin-bottom: 16px;
+  }
+  .drop-zone:hover, .drop-zone.dragover {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+  }
+  .tab-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .tab-btn {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border-light);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .tab-btn.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: #c7d2fe;
+  }
+  .score-ring {
+    width: 96px;
+    height: 96px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 24px;
+    font-weight: 800;
+    border: 6px solid var(--accent);
+    background: var(--accent-soft);
+    color: #34d399;
+    flex-shrink: 0;
+  }
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.75);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-backdrop.open {
+    display: flex;
+  }
+  .modal-box {
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius);
+    width: 100%;
+    max-width: 520px;
+    padding: 24px;
+    box-shadow: var(--shadow);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Resume Upload &amp; Real-Time Screening</h2>
+    <p>Upload a resume (.pdf, .docx, .txt) or paste text to parse skills, score against a job role, and trigger Amazon SNS alerts.</p>
+  </div>
+  <button class="btn btn-secondary" onclick="openJobModal()">+ Create New Job Role</button>
+</div>
+
+<div class="grid grid-2">
+  <!-- Left: Upload & Form -->
+  <div class="card">
+    <div class="card-title">
+      <span>1. Select Target Job Role &amp; Resume</span>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="fillSampleResume()">Load Sample Resume</button>
+    </div>
+
+    <div style="margin-bottom: 16px;">
+      <label for="jobSelect">Target Job Requisition</label>
+      <select id="jobSelect" onchange="renderSelectedJobDetails()"></select>
+      <div id="jobSkillsPreview" style="margin-top: 8px; font-size: 12.5px; color: var(--text-muted);"></div>
+    </div>
+
+    <div class="tab-row">
+      <button type="button" class="tab-btn active" id="tabFileBtn" onclick="switchInputMode('file')">Upload Document</button>
+      <button type="button" class="tab-btn" id="tabTextBtn" onclick="switchInputMode('text')">Paste Resume Text</button>
+    </div>
+
+    <div id="fileInputPane">
+      <div class="drop-zone" id="dropZone" onclick="document.getElementById('resumeFile').click()">
+        <div style="font-size: 32px; margin-bottom: 8px;">📤</div>
+        <div style="font-weight: 600; margin-bottom: 4px;" id="dropZoneLabel">
+          Click to browse or drag &amp; drop a resume file
+        </div>
+        <div style="font-size: 12.5px; color: var(--text-dim);">
+          Supports PDF, DOCX, TXT, MD (Max 10 MB)
+        </div>
+        <input type="file" id="resumeFile" accept=".pdf,.docx,.txt,.md" style="display: none;" onchange="onFilePicked()" />
+      </div>
+    </div>
+
+    <div id="textInputPane" style="display: none; margin-bottom: 16px;">
+      <label for="resumeText">Paste Full Resume Content</label>
+      <textarea id="resumeText" rows="10" placeholder="Paste candidate name, email, experience, education, and technical skills..."></textarea>
+    </div>
+
+    <button type="button" id="analyzeBtn" class="btn btn-primary" style="width: 100%;" onclick="submitResume()">
+      ⚡ Analyze, Score &amp; Save Candidate
+    </button>
+  </div>
+
+  <!-- Right: Parsing Results -->
+  <div class="card">
+    <div class="card-title">
+      <span>2. Real-Time Parsing &amp; ATS Insights</span>
+      <span id="resultStorageBadge" style="font-size: 12px; color: var(--text-muted);">Waiting for upload</span>
+    </div>
+
+    <div id="resultEmpty" style="padding: 40px 10px; text-align: center; color: var(--text-dim);">
+      <div style="font-size: 38px; margin-bottom: 10px;">🧠</div>
+      <p>Upload or paste a resume on the left to see instant skill extraction, match scoring, SHA-256 checksum, and Amazon SNS alert status.</p>
+    </div>
+
+    <div id="resultContent" style="display: none;">
+      <div style="display: flex; align-items: center; gap: 18px; margin-bottom: 18px; flex-wrap: wrap;">
+        <div class="score-ring" id="resScore">0%</div>
+        <div>
+          <h3 id="resName" style="font-size: 20px; margin-bottom: 4px;">--</h3>
+          <div style="font-size: 13px; color: var(--text-muted);" id="resContact">--</div>
+          <div style="font-size: 12.5px; color: #a5b4fc; margin-top: 4px;" id="resMeta">--</div>
+        </div>
+      </div>
+
+      <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 14px; font-size: 13.5px;" id="resSummary"></div>
+
+      <div style="margin-bottom: 14px;">
+        <label>Extracted Technical &amp; Core Skills</label>
+        <div id="resSkills"></div>
+      </div>
+
+      <div class="grid grid-2" style="margin-bottom: 14px;">
+        <div>
+          <label style="color: #34d399;">Strengths</label>
+          <ul id="resStrengths" style="padding-left: 18px; font-size: 13px; color: #cbd5e1;"></ul>
+        </div>
+        <div>
+          <label style="color: #fbbf24;">Skill / Experience Gaps</label>
+          <ul id="resGaps" style="padding-left: 18px; font-size: 13px; color: #cbd5e1;"></ul>
+        </div>
+      </div>
+
+      <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid rgba(99,102,241,0.3); border-radius: 10px; padding: 12px; font-size: 12.5px; margin-bottom: 14px;">
+        <strong>Amazon SNS Alert Status:</strong> <span id="resSnsStatus">--</span><br>
+        <strong>Document Integrity (SHA-256):</strong> <code id="resHash">--</code>
+      </div>
+
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <a href="/candidates" class="btn btn-secondary btn-sm">View in Candidate History →</a>
+        <a href="/chatbot" class="btn btn-secondary btn-sm">Query in AI Chatbot →</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Create Job Role Modal -->
+<div class="modal-backdrop" id="jobModal">
+  <div class="modal-box">
+    <div class="card-title">
+      <span>Create New Job Role</span>
+      <button class="btn btn-secondary btn-sm" onclick="closeJobModal()">✕</button>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 12px;">
+      <div>
+        <label>Job Title</label>
+        <input type="text" id="newJobTitle" placeholder="e.g., Cloud Security Architect" />
+      </div>
+      <div>
+        <label>Department</label>
+        <input type="text" id="newJobDept" placeholder="e.g., Security Engineering" value="Engineering" />
+      </div>
+      <div>
+        <label>Required Skills (comma-separated)</label>
+        <input type="text" id="newJobReqSkills" placeholder="Python, AWS, IAM, DynamoDB, Docker" />
+      </div>
+      <div>
+        <label>Preferred Skills (comma-separated)</label>
+        <input type="text" id="newJobPrefSkills" placeholder="SNS, EC2, Terraform, CI/CD" />
+      </div>
+      <div class="grid grid-2">
+        <div>
+          <label>Min Experience (Years)</label>
+          <input type="number" id="newJobMinExp" value="2" min="0" max="20" />
+        </div>
+        <div>
+          <label>SNS Alert Threshold (%)</label>
+          <input type="number" id="newJobThreshold" value="75" min="10" max="100" />
+        </div>
+      </div>
+      <button class="btn btn-primary" onclick="createJobRole()">Save Job Role</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  let jobsList = [];
+  let inputMode = "file";
+
+  async function loadJobs() {
+    const res = await fetch("/api/jobs");
+    const data = await res.json();
+    jobsList = data.jobs || [];
+    const sel = document.getElementById("jobSelect");
+    sel.innerHTML = jobsList
+      .map((j) => `<option value="${escapeHtml(j.job_id)}">${escapeHtml(j.title)} (${escapeHtml(j.department)})</option>`)
+      .join("");
+    renderSelectedJobDetails();
+  }
+
+  function renderSelectedJobDetails() {
+    const jobId = document.getElementById("jobSelect").value;
+    const job = jobsList.find((j) => j.job_id === jobId);
+    const preview = document.getElementById("jobSkillsPreview");
+    if (!job) {
+      preview.innerHTML = "";
+      return;
+    }
+    const req = (job.required_skills || []).map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join("");
+    preview.innerHTML = `Required (${job.min_experience}+ yrs): ${req}`;
+  }
+
+  function switchInputMode(mode) {
+    inputMode = mode;
+    document.getElementById("fileInputPane").style.display = mode === "file" ? "block" : "none";
+    document.getElementById("textInputPane").style.display = mode === "text" ? "block" : "none";
+    document.getElementById("tabFileBtn").classList.toggle("active", mode === "file");
+    document.getElementById("tabTextBtn").classList.toggle("active", mode === "text");
+  }
+
+  function onFilePicked() {
+    const fileInput = document.getElementById("resumeFile");
+    if (fileInput.files.length) {
+      document.getElementById("dropZoneLabel").textContent = `Selected: ${fileInput.files[0].name}`;
+    }
+  }
+
+  const dropZone = document.getElementById("dropZone");
+  dropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropZone.classList.add("dragover");
+  });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+  dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("dragover");
+    if (e.dataTransfer.files.length) {
+      document.getElementById("resumeFile").files = e.dataTransfer.files;
+      onFilePicked();
+    }
+  });
+
+  function fillSampleResume() {
+    switchInputMode("text");
+    document.getElementById("resumeText").value = `Priya Nair
+priya.nair@cloudtalent.io | +1-512-555-0174
+Senior Backend & AWS Cloud Developer with 5+ years of experience.
+
+Education:
+M.S. in Computer Science
+
+Technical Skills:
+Python, Flask, AWS, DynamoDB, SNS, IAM, EC2, Docker, REST API, CI/CD, PostgreSQL, Git
+
+Experience Summary:
+- Designed serverless resume processing APIs using Python Flask and Boto3 with Amazon DynamoDB.
+- Configured IAM roles, EC2 auto-scaling groups, and Amazon SNS event notifications.
+- Automated Docker deployments and CI/CD pipelines.`;
+    showToast("Sample resume loaded! Click 'Analyze, Score & Save Candidate'.", "info");
+  }
+
+  async function submitResume() {
+    const btn = document.getElementById("analyzeBtn");
+    const jobId = document.getElementById("jobSelect").value;
+    const formData = new FormData();
+    formData.append("job_id", jobId);
+
+    if (inputMode === "file") {
+      const file = document.getElementById("resumeFile").files[0];
+      if (!file) {
+        showToast("Please select a resume file or switch to 'Paste Resume Text'.", "error");
+        return;
+      }
+      formData.append("resume_file", file);
+    } else {
+      const text = document.getElementById("resumeText").value.trim();
+      if (text.length < 20) {
+        showToast("Please paste at least 20 characters of resume text.", "error");
+        return;
+      }
+      formData.append("resume_text", text);
+      formData.append("filename", "pasted_resume.txt");
+    }
+
+    btn.disabled = true;
+    btn.textContent = "Analyzing Resume & Saving...";
+
+    try {
+      const res = await fetch("/api/resumes/analyze", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Failed to analyze resume.", "error");
+        return;
+      }
+      renderResult(data);
+      showToast(`Candidate ${data.candidate.full_name} saved (${data.candidate.match_score}% match)!`, "success");
+    } catch (err) {
+      showToast("Network error while analyzing resume.", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "⚡ Analyze, Score & Save Candidate";
+    }
+  }
+
+  function renderResult(data) {
+    const c = data.candidate;
+    const sns = data.sns_alert || {};
+    document.getElementById("resultEmpty").style.display = "none";
+    document.getElementById("resultContent").style.display = "block";
+    document.getElementById("resultStorageBadge").textContent = `Saved to ${data.storage_mode.toUpperCase()}`;
+
+    const ring = document.getElementById("resScore");
+    ring.textContent = `${c.match_score}%`;
+    if (c.match_score >= 75) {
+      ring.style.borderColor = "var(--accent)";
+      ring.style.color = "#34d399";
+    } else if (c.match_score >= 55) {
+      ring.style.borderColor = "var(--warning)";
+      ring.style.color = "#fbbf24";
+    } else {
+      ring.style.borderColor = "var(--danger)";
+      ring.style.color = "#fca5a5";
+    }
+
+    document.getElementById("resName").textContent = c.full_name;
+    document.getElementById("resContact").textContent = `${c.email} • ${c.phone}`;
+    document.getElementById("resMeta").textContent = `${c.target_role} • ${c.experience_years} yrs exp • ${c.education}`;
+    document.getElementById("resSummary").textContent = c.resume_summary;
+
+    document.getElementById("resSkills").innerHTML = (c.skills || []).length
+      ? c.skills.map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join("")
+      : '<span style="color: var(--text-dim); font-size: 13px;">No known technical keywords detected</span>';
+
+    document.getElementById("resStrengths").innerHTML = (c.strengths || []).length
+      ? c.strengths.map((s) => `<li>${escapeHtml(s)}</li>`).join("")
+      : "<li>General profile saved</li>";
+
+    document.getElementById("resGaps").innerHTML = (c.gaps || []).length
+      ? c.gaps.map((g) => `<li>${escapeHtml(g)}</li>`).join("")
+      : "<li>No major gaps detected!</li>";
+
+    document.getElementById("resSnsStatus").textContent = sns.detail || "No alert triggered";
+    document.getElementById("resHash").textContent = c.file_hash;
+  }
+
+  function openJobModal() {
+    document.getElementById("jobModal").classList.add("open");
+  }
+  function closeJobModal() {
+    document.getElementById("jobModal").classList.remove("open");
+  }
+
+  async function createJobRole() {
+    const title = document.getElementById("newJobTitle").value.trim();
+    if (!title) {
+      showToast("Please enter a job title.", "error");
+      return;
+    }
+    const payload = {
+      title,
+      department: document.getElementById("newJobDept").value.trim(),
+      required_skills: document.getElementById("newJobReqSkills").value,
+      preferred_skills: document.getElementById("newJobPrefSkills").value,
+      min_experience: Number(document.getElementById("newJobMinExp").value || 1),
+      min_score_alert: Number(document.getElementById("newJobThreshold").value || 75),
+    };
+    const res = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Could not create job role.", "error");
+      return;
+    }
+    closeJobModal();
+    await loadJobs();
+    document.getElementById("jobSelect").value = data.job.job_id;
+    renderSelectedJobDetails();
+    showToast(`Job role '${data.job.title}' created!`, "success");
+  }
+
+  loadJobs();
+</script>
+{% endblock %}

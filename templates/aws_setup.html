@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+
+{% block title %}AWS &amp; DynamoDB Setup | TalentPulse AI{% endblock %}
+
+{% block extra_css %}
+<style>
+  .status-badge {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .status-ok { background: var(--accent-soft); color: #34d399; }
+  .status-warn { background: var(--warning-soft); color: #fbbf24; }
+  pre {
+    background: #070c18;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    color: #cbd5e1;
+    line-height: 1.5;
+    margin-top: 8px;
+  }
+  .step-box {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>AWS Integration &amp; DynamoDB Console Guide</h2>
+    <p>Live Boto3 diagnostics for Amazon DynamoDB, Amazon SNS, AWS IAM, and Amazon EC2 deployment.</p>
+  </div>
+  <button class="btn btn-primary" onclick="loadAwsStatus()">🔄 Refresh AWS Diagnostics</button>
+</div>
+
+<!-- 4 AWS Services Live Status -->
+<div class="grid grid-2" style="margin-bottom: 20px;">
+  <div class="card">
+    <div class="card-title">
+      <span>1. AWS IAM / STS Identity</span>
+      <span id="iamStatusBadge" class="status-badge status-warn">Checking...</span>
+    </div>
+    <div id="iamDetails" style="font-size: 13.5px; color: var(--text-muted);">Loading IAM identity...</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>2. Amazon SNS Recruiter Alerts</span>
+      <span id="snsStatusBadge" class="status-badge status-warn">Checking...</span>
+    </div>
+    <div id="snsDetails" style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 12px;">Loading SNS status...</div>
+    <button class="btn btn-secondary btn-sm" onclick="sendTestSns()">📨 Send Test SNS Alert</button>
+  </div>
+</div>
+
+<!-- DynamoDB 4 Tables Live Check -->
+<div class="card" style="margin-bottom: 20px;">
+  <div class="card-title">
+    <span>3. Amazon DynamoDB Tables (Boto3 Connection Status)</span>
+    <span id="dbOverallBadge" class="status-badge status-warn">Checking...</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Table Name</th>
+          <th>Partition Key</th>
+          <th>Sort Key</th>
+          <th>Purpose</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="dynamoTablesBody">
+        <tr><td colspan="5" style="color: var(--text-muted);">Checking DynamoDB tables...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- EC2 Status -->
+<div class="card" style="margin-bottom: 20px;">
+  <div class="card-title">
+    <span>4. Amazon EC2 Deployment Environment</span>
+    <span id="ec2Badge" class="status-badge status-warn">Checking...</span>
+  </div>
+  <div id="ec2Details" style="font-size: 13.5px; color: var(--text-muted);">Checking IMDSv2 metadata...</div>
+</div>
+
+<!-- Step-by-Step Manual AWS Console Instructions -->
+<div class="card">
+  <div class="card-title">
+    <span>Manual AWS Console Setup Instructions</span>
+  </div>
+
+  <div class="step-box">
+    <strong>Step A: Create the 4 DynamoDB Tables in AWS Console</strong>
+    <p style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
+      Open <em>AWS Console → DynamoDB → Tables → Create table</em>, select <strong>On-demand</strong> capacity mode and default encryption, and create each table below in the same region (e.g., <code>us-east-1</code>):
+    </p>
+    <ul style="padding-left: 20px; font-size: 13px; color: #cbd5e1; margin-top: 8px; line-height: 1.7;">
+      <li><code>ResumeIQ_Candidates</code> — Partition key: <code>candidate_id</code> (String)</li>
+      <li><code>ResumeIQ_CandidateHistory</code> — Partition key: <code>candidate_id</code> (String), Sort key: <code>event_timestamp</code> (String)</li>
+      <li><code>ResumeIQ_JobRoles</code> — Partition key: <code>job_id</code> (String)</li>
+      <li><code>ResumeIQ_ChatLogs</code> — Partition key: <code>session_id</code> (String), Sort key: <code>message_timestamp</code> (String)</li>
+    </ul>
+  </div>
+
+  <div class="step-box">
+    <strong>Step B: Create an Amazon SNS Topic &amp; Email Subscription</strong>
+    <p style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
+      Open <em>AWS Console → Simple Notification Service (SNS) → Topics → Create topic</em> (Standard type, name: <code>ResumeIQ-Recruiter-Alerts</code>). Copy its Topic ARN into your <code>.env</code> file as <code>SNS_TOPIC_ARN</code>, then create an <strong>Email</strong> subscription and click the confirmation link in your inbox.
+    </p>
+  </div>
+
+  <div class="step-box">
+    <strong>Step C: Least-Privilege AWS IAM Policy (for EC2 Role or IAM User)</strong>
+    <pre>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem", "dynamodb:Scan", "dynamodb:Query", "dynamodb:DescribeTable"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/ResumeIQ_*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["sns:Publish", "sns:GetTopicAttributes"],
+      "Resource": "arn:aws:sns:*:*:ResumeIQ-Recruiter-Alerts"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["sts:GetCallerIdentity"],
+      "Resource": "*"
+    }
+  ]
+}</pre>
+  </div>
+
+  <div class="step-box" style="margin-bottom: 0;">
+    <strong>Step D: Deploy on Amazon EC2 (Ubuntu / Amazon Linux 2023)</strong>
+    <pre>sudo apt update && sudo apt install -y python3-pip python3-venv
+git clone &lt;your-repo&gt; && cd aws-resume-intelligence
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # Set AWS_REGION, SNS_TOPIC_ARN, STORAGE_MODE=aws
+gunicorn -w 2 -b 0.0.0.0:5000 app:app</pre>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  async function loadAwsStatus() {
+    try {
+      const res = await fetch("/api/aws/status");
+      const data = await res.json();
+      updateStorageBadge(data.active_storage_mode);
+
+      // IAM
+      const iamBadge = document.getElementById("iamStatusBadge");
+      const iamDetails = document.getElementById("iamDetails");
+      if (data.iam.connected) {
+        iamBadge.className = "status-badge status-ok";
+        iamBadge.textContent = "Connected";
+        iamDetails.innerHTML = `
+          <div><strong>Account ID:</strong> ${escapeHtml(data.iam.account_id)}</div>
+          <div><strong>Identity Type:</strong> ${escapeHtml(data.iam.identity_type)}</div>
+          <div><strong>Caller ARN:</strong> <code>${escapeHtml(data.iam.arn)}</code></div>
+        `;
+      } else {
+        iamBadge.className = "status-badge status-warn";
+        iamBadge.textContent = "Not Configured";
+        iamDetails.innerHTML = `<div>Credentials not detected locally. Attach an EC2 IAM Role or set AWS credentials in <code>.env</code>.</div>
+        <div style="font-size: 12px; color: var(--text-dim); margin-top: 4px;">Detail: ${escapeHtml(data.iam.error)}</div>`;
+      }
+
+      // SNS
+      const snsBadge = document.getElementById("snsStatusBadge");
+      const snsDetails = document.getElementById("snsDetails");
+      if (data.sns.ready) {
+        snsBadge.className = "status-badge status-ok";
+        snsBadge.textContent = "Topic Ready";
+        snsDetails.innerHTML = `
+          <div><strong>Topic ARN:</strong> <code>${escapeHtml(data.sns.topic_arn)}</code></div>
+          <div><strong>Confirmed Subscriptions:</strong> ${data.sns.subscriptions_confirmed}</div>
+        `;
+      } else {
+        snsBadge.className = "status-badge status-warn";
+        snsBadge.textContent = "Simulation Mode";
+        snsDetails.innerHTML = `<div>${escapeHtml(data.sns.error || "SNS topic unavailable.")}</div>`;
+      }
+
+      // DynamoDB
+      const dbBadge = document.getElementById("dbOverallBadge");
+      dbBadge.className = `status-badge ${data.dynamodb.all_ready ? "status-ok" : "status-warn"}`;
+      dbBadge.textContent = data.dynamodb.all_ready ? "All 4 Tables Active" : "Local Fallback Active";
+
+      document.getElementById("dynamoTablesBody").innerHTML = data.dynamodb.tables
+        .map((t) => {
+          const badge = t.ready
+            ? `<span class="status-badge status-ok">ACTIVE (${t.item_count} items)</span>`
+            : `<span class="status-badge status-warn">${escapeHtml(t.status)}</span>`;
+          return `
+            <tr>
+              <td><code>${escapeHtml(t.name)}</code></td>
+              <td><code>${escapeHtml(t.partition_key)}</code></td>
+              <td><code>${escapeHtml(t.sort_key)}</code></td>
+              <td>${escapeHtml(t.purpose)}</td>
+              <td>${badge}</td>
+            </tr>`;
+        })
+        .join("");
+
+      // EC2
+      const ec2Badge = document.getElementById("ec2Badge");
+      const ec2Details = document.getElementById("ec2Details");
+      if (data.ec2.on_ec2) {
+        ec2Badge.className = "status-badge status-ok";
+        ec2Badge.textContent = "Running on EC2";
+        ec2Details.innerHTML = `Instance ID: <code>${escapeHtml(data.ec2.instance_id)}</code> • Type: <code>${escapeHtml(data.ec2.instance_type)}</code> • AZ: <code>${escapeHtml(data.ec2.availability_zone)}</code>`;
+      } else {
+        ec2Badge.className = "status-badge status-warn";
+        ec2Badge.textContent = "Local Host";
+        ec2Details.textContent = data.ec2.host_mode;
+      }
+    } catch (err) {
+      showToast("Failed to query AWS status.", "error");
+    }
+  }
+
+  async function sendTestSns() {
+    const res = await fetch("/api/aws/test-sns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json();
+    if (data.sent) {
+      showToast(`SNS alert published! MessageId: ${data.message_id}`, "success");
+    } else {
+      showToast(`Simulated SNS alert (${data.detail})`, "info");
+    }
+  }
+
+  loadAwsStatus();
+</script>
+{% endblock %}

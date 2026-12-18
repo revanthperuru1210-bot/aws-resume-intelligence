@@ -1,0 +1,295 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard | TalentPulse AI{% endblock %}
+
+{% block extra_css %}
+<style>
+  .kpi-card {
+    position: relative;
+    overflow: hidden;
+  }
+  .kpi-label {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .kpi-value {
+    font-size: 32px;
+    font-weight: 800;
+    margin: 8px 0 4px;
+    letter-spacing: -0.02em;
+  }
+  .kpi-sub {
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .bar-row {
+    margin-bottom: 12px;
+  }
+  .bar-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    margin-bottom: 5px;
+  }
+  .bar-track {
+    width: 100%;
+    height: 9px;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #6366f1, #06b6d4);
+    transition: width 0.5s ease;
+  }
+  .score-pill {
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 7px;
+    font-size: 12.5px;
+  }
+  .score-high { background: var(--accent-soft); color: #34d399; }
+  .score-mid { background: var(--warning-soft); color: #fbbf24; }
+  .score-low { background: var(--danger-soft); color: #fca5a5; }
+  .aws-mini-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 18px;
+  }
+  .aws-mini-item {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+  }
+  @media (max-width: 900px) {
+    .aws-mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Recruiter Intelligence Dashboard</h2>
+    <p>Real-time resume screening, ATS scoring, and AWS serverless pipeline overview.</p>
+  </div>
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <a href="/upload" class="btn btn-primary">+ Upload &amp; Parse Resume</a>
+    <a href="/chatbot" class="btn btn-secondary">🤖 Ask AI Assistant</a>
+  </div>
+</div>
+
+<!-- KPI Cards -->
+<div class="grid grid-4" style="margin-bottom: 20px;">
+  <div class="card kpi-card">
+    <div class="kpi-label">Total Candidates</div>
+    <div class="kpi-value" id="kpiTotal">--</div>
+    <div class="kpi-sub">Stored in Candidate Repository</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Avg Match Score</div>
+    <div class="kpi-value" id="kpiAvgScore">--%</div>
+    <div class="kpi-sub">Against Active Job Roles</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">High-Match Alerts</div>
+    <div class="kpi-value" style="color: #34d399;" id="kpiHighMatch">--</div>
+    <div class="kpi-sub">Candidates Scoring 75%+ (SNS Ready)</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Shortlisted &amp; Beyond</div>
+    <div class="kpi-value" style="color: #a5b4fc;" id="kpiShortlisted">--</div>
+    <div class="kpi-sub"><span id="kpiJobs">--</span> Active Job Requisitions</div>
+  </div>
+</div>
+
+<!-- Charts Row -->
+<div class="grid grid-2" style="margin-bottom: 20px;">
+  <div class="card">
+    <div class="card-title">
+      <span>Hiring Pipeline Breakdown</span>
+      <span style="font-size: 12px; color: var(--text-muted);" id="pipelineTotalLabel"></span>
+    </div>
+    <div id="pipelineBars">Loading pipeline metrics...</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>Top Candidate Skills Detected</span>
+      <span style="font-size: 12px; color: var(--text-muted);">Parsed across resumes</span>
+    </div>
+    <div id="skillBars">Loading skill insights...</div>
+  </div>
+</div>
+
+<!-- Recent Candidates Table -->
+<div class="card" style="margin-bottom: 20px;">
+  <div class="card-title">
+    <span>Recent Screened Candidates</span>
+    <a href="/candidates" class="btn btn-secondary btn-sm">View All Candidates →</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Candidate</th>
+          <th>Target Role</th>
+          <th>Top Skills</th>
+          <th>Exp</th>
+          <th>ATS Score</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="recentCandidatesBody">
+        <tr><td colspan="6" style="color: var(--text-muted);">Loading candidates...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- AWS Services Architecture Strip -->
+<div class="card">
+  <div class="card-title">
+    <span>AWS Platform Architecture Status</span>
+    <a href="/aws-setup" class="btn btn-secondary btn-sm">Inspect AWS &amp; Console Guide →</a>
+  </div>
+  <div class="aws-mini-grid" id="awsQuickStrip">
+    <div class="aws-mini-item"><strong>Amazon DynamoDB</strong><br><span style="color: var(--text-muted);">Checking 4 tables...</span></div>
+    <div class="aws-mini-item"><strong>Amazon SNS</strong><br><span style="color: var(--text-muted);">Checking alert topic...</span></div>
+    <div class="aws-mini-item"><strong>AWS IAM</strong><br><span style="color: var(--text-muted);">Checking caller ARN...</span></div>
+    <div class="aws-mini-item"><strong>Amazon EC2</strong><br><span style="color: var(--text-muted);">Checking host mode...</span></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  function scoreClass(score) {
+    if (score >= 80) return "score-high";
+    if (score >= 60) return "score-mid";
+    return "score-low";
+  }
+
+  async function loadDashboard() {
+    try {
+      const res = await fetch("/api/dashboard");
+      const data = await res.json();
+      updateStorageBadge(data.storage_mode);
+
+      document.getElementById("kpiTotal").textContent = data.kpis.total_candidates;
+      document.getElementById("kpiAvgScore").textContent = `${data.kpis.avg_match_score}%`;
+      document.getElementById("kpiHighMatch").textContent = data.kpis.high_matches;
+      document.getElementById("kpiShortlisted").textContent = data.kpis.shortlisted_or_beyond;
+      document.getElementById("kpiJobs").textContent = data.kpis.active_jobs;
+
+      // Pipeline Breakdown
+      const total = Math.max(data.kpis.total_candidates, 1);
+      document.getElementById("pipelineTotalLabel").textContent = `${data.kpis.total_candidates} total`;
+      const pipelineHtml = Object.entries(data.status_breakdown)
+        .map(([status, count]) => {
+          const pct = Math.round((count / total) * 100);
+          return `
+            <div class="bar-row">
+              <div class="bar-header">
+                <span>${escapeHtml(status)}</span>
+                <span style="color: var(--text-muted);">${count} (${pct}%)</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width: ${pct}%;"></div></div>
+            </div>`;
+        })
+        .join("");
+      document.getElementById("pipelineBars").innerHTML = pipelineHtml;
+
+      // Top Skills
+      const maxSkill = data.top_skills.length ? data.top_skills[0].count : 1;
+      const skillsHtml = data.top_skills.length
+        ? data.top_skills
+            .map((item) => {
+              const pct = Math.round((item.count / maxSkill) * 100);
+              return `
+                <div class="bar-row">
+                  <div class="bar-header">
+                    <span>${escapeHtml(item.skill)}</span>
+                    <span style="color: var(--text-muted);">${item.count} candidate(s)</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width: ${pct}%; background: linear-gradient(90deg, #10b981, #38bdf8);"></div></div>
+                </div>`;
+            })
+            .join("")
+        : '<p style="color: var(--text-muted); font-size: 13px;">No skills extracted yet.</p>';
+      document.getElementById("skillBars").innerHTML = skillsHtml;
+
+      // Recent Candidates Table
+      const tbody = document.getElementById("recentCandidatesBody");
+      if (!data.recent_candidates.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color: var(--text-muted);">No candidates yet. Upload a resume to begin!</td></tr>';
+      } else {
+        tbody.innerHTML = data.recent_candidates
+          .map((c) => {
+            const skills = (c.skills || []).slice(0, 4).map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join("");
+            return `
+              <tr>
+                <td>
+                  <strong>${escapeHtml(c.full_name)}</strong><br>
+                  <span style="font-size: 12px; color: var(--text-dim);">${escapeHtml(c.email)}</span>
+                </td>
+                <td>${escapeHtml(c.target_role)}</td>
+                <td>${skills}</td>
+                <td>${escapeHtml(c.experience_years)} yrs</td>
+                <td><span class="score-pill ${scoreClass(c.match_score)}">${c.match_score}%</span></td>
+                <td><span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></td>
+              </tr>`;
+          })
+          .join("");
+      }
+    } catch (err) {
+      showToast("Failed to load dashboard data.", "error");
+    }
+
+    // Load live AWS Quick Status
+    try {
+      const awsRes = await fetch("/api/aws/status");
+      const aws = await awsRes.json();
+      const readyTables = aws.dynamodb.tables.filter((t) => t.ready).length;
+      document.getElementById("awsQuickStrip").innerHTML = `
+        <div class="aws-mini-item">
+          <strong>Amazon DynamoDB</strong><br>
+          <span style="color: ${aws.dynamodb.all_ready ? "#34d399" : "#fbbf24"};">
+            ${readyTables}/4 Tables Active (${escapeHtml(aws.region)})
+          </span>
+        </div>
+        <div class="aws-mini-item">
+          <strong>Amazon SNS</strong><br>
+          <span style="color: ${aws.sns.ready ? "#34d399" : "#fbbf24"};">
+            ${aws.sns.ready ? "Topic Connected" : "Local Alert Simulation"}
+          </span>
+        </div>
+        <div class="aws-mini-item">
+          <strong>AWS IAM / STS</strong><br>
+          <span style="color: ${aws.iam.connected ? "#34d399" : "#fbbf24"};">
+            ${aws.iam.connected ? escapeHtml(aws.iam.identity_type) : "Credentials Not Set"}
+          </span>
+        </div>
+        <div class="aws-mini-item">
+          <strong>Amazon EC2</strong><br>
+          <span style="color: ${aws.ec2.on_ec2 ? "#34d399" : "#7dd3fc"};">
+            ${aws.ec2.on_ec2 ? escapeHtml(aws.ec2.instance_id) : "EC2-Ready Server"}
+          </span>
+        </div>
+      `;
+    } catch (e) {
+      // Ignore if offline
+    }
+  }
+
+  loadDashboard();
+</script>
+{% endblock %}

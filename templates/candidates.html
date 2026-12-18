@@ -1,0 +1,338 @@
+{% extends "base.html" %}
+
+{% block title %}Candidate History &amp; Pipeline | TalentPulse AI{% endblock %}
+
+{% block extra_css %}
+<style>
+  .filter-bar {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-bottom: 18px;
+  }
+  .status-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .status-tab {
+    padding: 7px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--border-light);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .status-tab.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: #c7d2fe;
+  }
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.78);
+    z-index: 120;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+  .modal-backdrop.open {
+    display: flex;
+  }
+  .modal-panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius);
+    width: 100%;
+    max-width: 780px;
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 24px;
+    box-shadow: var(--shadow);
+  }
+  .timeline {
+    border-left: 2px solid var(--border-light);
+    margin-left: 8px;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .timeline-item {
+    position: relative;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 14px;
+  }
+  .timeline-item::before {
+    content: "";
+    position: absolute;
+    left: -24px;
+    top: 15px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--primary);
+    border: 2px solid var(--bg-card);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Centralized Candidate History &amp; Pipeline</h2>
+    <p>Search candidates, track hiring stages, inspect audit trails, and trigger Amazon SNS notifications on updates.</p>
+  </div>
+  <a href="/upload" class="btn btn-primary">+ Screen New Resume</a>
+</div>
+
+<div class="card">
+  <div class="filter-bar">
+    <div style="flex: 1; min-width: 220px;">
+      <input type="text" id="searchInput" placeholder="Search by name, skill (e.g., Python, AWS), email, or role..." oninput="debouncedLoad()" />
+    </div>
+    <div class="status-tabs" id="statusTabs">
+      <button class="status-tab active" onclick="setStatusFilter('All', this)">All</button>
+      <button class="status-tab" onclick="setStatusFilter('New', this)">New</button>
+      <button class="status-tab" onclick="setStatusFilter('Shortlisted', this)">Shortlisted</button>
+      <button class="status-tab" onclick="setStatusFilter('Interview', this)">Interview</button>
+      <button class="status-tab" onclick="setStatusFilter('Hired', this)">Hired</button>
+      <button class="status-tab" onclick="setStatusFilter('Rejected', this)">Rejected</button>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Candidate</th>
+          <th>Target Role</th>
+          <th>Skills</th>
+          <th>Exp</th>
+          <th>Score</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="candidatesTableBody">
+        <tr><td colspan="7" style="color: var(--text-muted);">Loading candidates...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Candidate Detail & Audit History Modal -->
+<div class="modal-backdrop" id="candidateModal">
+  <div class="modal-panel">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px;">
+      <div>
+        <h3 id="modalName" style="font-size: 22px;">--</h3>
+        <div id="modalSub" style="font-size: 13px; color: var(--text-muted);">--</div>
+      </div>
+      <button class="btn btn-secondary btn-sm" onclick="closeCandidateModal()">✕ Close</button>
+    </div>
+
+    <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 16px; font-size: 13.5px;" id="modalSummary"></div>
+
+    <div style="margin-bottom: 16px;">
+      <label>Extracted Skills</label>
+      <div id="modalSkills"></div>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom: 18px;">
+      <div class="card" style="padding: 14px;">
+        <label>Update Pipeline Status (Triggers SNS on Shortlist/Interview/Hired)</label>
+        <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+          <select id="modalStatusSelect">
+            <option value="New">New</option>
+            <option value="Shortlisted">Shortlisted</option>
+            <option value="Interview">Interview</option>
+            <option value="Hired">Hired</option>
+            <option value="Rejected">Rejected</option>
+          </select>
+          <button class="btn btn-primary btn-sm" onclick="updateStatus()">Update</button>
+        </div>
+        <input type="text" id="modalStatusNote" placeholder="Optional reason / interview note..." />
+      </div>
+
+      <div class="card" style="padding: 14px;">
+        <label>Add Recruiter Note to Audit History</label>
+        <div style="display: flex; gap: 8px;">
+          <input type="text" id="modalQuickNote" placeholder="e.g., Strong DynamoDB &amp; IAM design skills" />
+          <button class="btn btn-secondary btn-sm" onclick="addNote()">Add Note</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <label style="margin-bottom: 10px;">Centralized Candidate Audit History (ResumeIQ_CandidateHistory)</label>
+      <div class="timeline" id="modalTimeline"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  let currentStatus = "All";
+  let activeCandidateId = null;
+  let searchTimer = null;
+
+  function setStatusFilter(status, btn) {
+    currentStatus = status;
+    document.querySelectorAll(".status-tab").forEach((el) => el.classList.remove("active"));
+    btn.classList.add("active");
+    loadCandidates();
+  }
+
+  function debouncedLoad() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadCandidates, 250);
+  }
+
+  async function loadCandidates() {
+    const q = document.getElementById("searchInput").value.trim();
+    const params = new URLSearchParams();
+    if (currentStatus !== "All") params.append("status", currentStatus);
+    if (q) params.append("q", q);
+
+    const res = await fetch(`/api/candidates?${params.toString()}`);
+    const data = await res.json();
+    const tbody = document.getElementById("candidatesTableBody");
+
+    if (!data.candidates.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="color: var(--text-muted); text-align: center; padding: 28px;">No matching candidates found.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = data.candidates
+      .map((c) => {
+        const skills = (c.skills || []).slice(0, 4).map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join("");
+        const extraCount = (c.skills || []).length > 4 ? `<span class="chip">+${c.skills.length - 4}</span>` : "";
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(c.full_name)}</strong><br>
+              <span style="font-size: 12px; color: var(--text-dim);">${escapeHtml(c.email)}</span>
+            </td>
+            <td>${escapeHtml(c.target_role)}</td>
+            <td>${skills}${extraCount}</td>
+            <td>${escapeHtml(c.experience_years)} yrs</td>
+            <td><strong>${escapeHtml(c.match_score)}%</strong></td>
+            <td><span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></td>
+            <td>
+              <div style="display: flex; gap: 6px;">
+                <button class="btn btn-secondary btn-sm" onclick="openCandidateModal('${escapeHtml(c.candidate_id)}')">History &amp; Edit</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteCandidate('${escapeHtml(c.candidate_id)}', '${escapeHtml(c.full_name)}')">Delete</button>
+              </div>
+            </td>
+          </tr>`;
+      })
+      .join("");
+  }
+
+  async function openCandidateModal(candidateId) {
+    activeCandidateId = candidateId;
+    const res = await fetch(`/api/candidates/${candidateId}`);
+    if (!res.ok) {
+      showToast("Could not load candidate details.", "error");
+      return;
+    }
+    const data = await res.json();
+    const c = data.candidate;
+    const history = data.history || [];
+
+    document.getElementById("modalName").textContent = `${c.full_name} (${c.match_score}%)`;
+    document.getElementById("modalSub").textContent = `${c.email} • ${c.phone} • ${c.target_role} • ${c.experience_years} yrs exp`;
+    document.getElementById("modalSummary").textContent = c.resume_summary || "No summary available.";
+    document.getElementById("modalSkills").innerHTML = (c.skills || []).map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join("");
+    document.getElementById("modalStatusSelect").value = c.status;
+
+    const timelineEl = document.getElementById("modalTimeline");
+    if (!history.length) {
+      timelineEl.innerHTML = '<div style="color: var(--text-dim); font-size: 13px;">No history events recorded yet.</div>';
+    } else {
+      timelineEl.innerHTML = history
+        .map((ev) => {
+          const ts = (ev.event_timestamp || "").split("#")[0];
+          return `
+            <div class="timeline-item">
+              <div style="display: flex; justify-content: space-between; font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">
+                <strong style="color: #a5b4fc;">${escapeHtml(ev.event_type)} • ${escapeHtml(ev.actor)}</strong>
+                <span>${escapeHtml(ts)}</span>
+              </div>
+              <div style="font-size: 13.5px;">${escapeHtml(ev.details)}</div>
+            </div>`;
+        })
+        .join("");
+    }
+
+    document.getElementById("candidateModal").classList.add("open");
+  }
+
+  function closeCandidateModal() {
+    document.getElementById("candidateModal").classList.remove("open");
+    activeCandidateId = null;
+  }
+
+  async function updateStatus() {
+    if (!activeCandidateId) return;
+    const status = document.getElementById("modalStatusSelect").value;
+    const note = document.getElementById("modalStatusNote").value.trim();
+
+    const res = await fetch(`/api/candidates/${activeCandidateId}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, note }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Update failed.", "error");
+      return;
+    }
+    document.getElementById("modalStatusNote").value = "";
+    showToast(`Status updated to ${status}.`, "success");
+    await openCandidateModal(activeCandidateId);
+    loadCandidates();
+  }
+
+  async function addNote() {
+    if (!activeCandidateId) return;
+    const note = document.getElementById("modalQuickNote").value.trim();
+    if (!note) return;
+
+    const res = await fetch(`/api/candidates/${activeCandidateId}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note }),
+    });
+    if (!res.ok) {
+      showToast("Could not add note.", "error");
+      return;
+    }
+    document.getElementById("modalQuickNote").value = "";
+    showToast("Note added to candidate history.", "success");
+    await openCandidateModal(activeCandidateId);
+  }
+
+  async function deleteCandidate(id, name) {
+    if (!confirm(`Delete candidate '${name}' from the database?`)) return;
+    const res = await fetch(`/api/candidates/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      showToast(`Deleted ${name}.`, "info");
+      loadCandidates();
+    } else {
+      showToast("Failed to delete candidate.", "error");
+    }
+  }
+
+  loadCandidates();
+</script>
+{% endblock %}
